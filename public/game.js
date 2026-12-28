@@ -7,10 +7,17 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(65, 1, .5, 500);
 scene.background = new THREE.Color();
 scene.fog = new THREE.Fog(0, 60, 220);
-const sun = new THREE.DirectionalLight(0xfff0d0, 2), sky = new THREE.HemisphereLight(0xbfd9ff, 0x8a7350, 1.2);
-scene.add(sun, sky);
-
-const mat = c => new THREE.MeshLambertMaterial({ color: c });
+// Night: moonlight from the sky plus a fixed pool of headlight spotlights (cheap for phones)
+const moonLight = new THREE.DirectionalLight(0xa9c4ff, 1.1); moonLight.position.set(-50, 60, -60);
+scene.add(moonLight, new THREE.HemisphereLight(0x50689c, 0x2a2420, .8));
+scene.background.set(0x0b1530); scene.fog.color.set(0x0b1530);
+const moon = new THREE.Mesh(new THREE.SphereGeometry(4, 20, 14), new THREE.MeshBasicMaterial({ color: 0xf4f1dc, fog: false }));
+scene.add(moon);
+const beams = [0, 1].map(() => { const l = new THREE.SpotLight(0xfff1c4, 60, 45, .55, .6, 1); scene.add(l, l.target); return l; });
+const mats = new Map();
+const mat = c => mats.get(c) ?? mats.set(c, new THREE.MeshLambertMaterial({ color: c })).get(c);
+const glow = c => new THREE.MeshBasicMaterial({ color: c });
+const lampFront = glow(0xfff6cf), lampBack = glow(0xff3428);
 function mesh(geo, color, x, y, z, parent = scene) {
   const m = new THREE.Mesh(geo, mat(color)); m.position.set(x, y, z); parent.add(m); return m;
 }
@@ -36,18 +43,33 @@ for (let i = -5; i < 5; i++) for (let j = -5; j < 5; j++) {
   if (seed % 4 === 1) mesh(new THREE.SphereGeometry(6, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), 0x17a2a4, x, h, z);
 }
 houses.count = n; scene.add(houses);
-for (let k = -4; k <= 4; k++) for (let t = -196; t < 200; t += 8) {
-  box(.2, .02, 3, 0xf7f3e8, k * 40, .02, t); box(3, .02, .2, 0xf7f3e8, t, .02, k * 40);
+const marks = new THREE.InstancedMesh(unit, mat(0xf7f3e8), 900);
+let m = 0;
+for (let k = -4; k <= 4; k++) for (let t = -196; t < 200; t += 8) for (const flip of [false, true]) {
+  o.position.set(flip ? t : k * 40, .02, flip ? k * 40 : t); o.scale.set(flip ? 3 : .2, .02, flip ? .2 : 3); o.updateMatrix();
+  marks.setMatrixAt(m++, o.matrix);
 }
+marks.count = m; scene.add(marks);
 
 function makePerson(name) {
   const g = new THREE.Group(), limbs = [];
-  box(.7, .8, .4, 0x123a6b, 0, 1.2, 0, g);
-  box(.45, .45, .45, 0xd9a47c, 0, 1.85, 0, g);
-  box(.5, .18, .5, 0x111111, 0, 2.15, 0, g);
-  for (const [x, y, c] of [[-.2, .8, 0x2b2b33], [.2, .8, 0x2b2b33], [-.48, 1.55, 0xd9a47c], [.48, 1.55, 0xd9a47c]]) {
+  const skin = 0xd9a47c;
+  box(.66, .75, .36, 0x1f5aa6, 0, 1.2, 0, g);      // shirt
+  box(.68, .12, .38, 0x3a2a1c, 0, .82, 0, g);      // belt
+  box(.18, .12, .18, skin, 0, 1.63, 0, g);         // neck
+  box(.42, .42, .42, skin, 0, 1.88, 0, g);         // head
+  box(.46, .12, .46, 0x2a1d14, 0, 2.1, 0, g);      // hair
+  box(.38, .14, .38, 0x14161c, 0, 2.22, 0, g);     // cap
+  for (const x of [-.09, .09]) box(.07, .06, .02, 0x14161c, x, 1.92, .22, g); // eyes
+  for (const [x, y, leg] of [[-.18, .8, true], [.18, .8, true], [-.45, 1.54, false], [.45, 1.54, false]]) {
     const pivot = new THREE.Group(); pivot.position.set(x, y, 0); g.add(pivot); limbs.push(pivot);
-    box(.24, .8, .28, c, 0, -.4, 0, pivot);
+    if (leg) {
+      box(.26, .66, .28, 0x2b2b33, 0, -.33, 0, pivot);
+      box(.28, .14, .42, 0x111114, 0, -.73, .07, pivot);
+    } else {
+      box(.2, .55, .24, 0x1f5aa6, 0, -.24, 0, pivot);
+      box(.17, .2, .2, skin, 0, -.62, 0, pivot);
+    }
   }
   const c = document.createElement('canvas'); c.width = 256; c.height = 48;
   const ctx = c.getContext('2d');
@@ -57,16 +79,32 @@ function makePerson(name) {
   tag.scale.set(3, .56, 1); tag.position.y = 2.7; g.add(tag);
   g.userData.limbs = limbs; scene.add(g); return g;
 }
+const tyre = new THREE.CylinderGeometry(.46, .46, .34, 14).rotateZ(Math.PI / 2);
+const hub = new THREE.CylinderGeometry(.22, .22, .36, 8).rotateZ(Math.PI / 2);
 function makeCar(i) {
-  const g = new THREE.Group(), color = [0xf7f3e8, 0xc0392b, 0x17a2a4, 0x222831][i % 4];
-  box(2, .6, 4, color, 0, .75, 0, g); box(1.8, .6, 2, color, 0, 1.3, -.2, g);
-  box(1.82, .4, 1.6, 0x5d7f99, 0, 1.35, -.2, g);
-  for (const x of [-1, 1]) for (const z of [-1.3, 1.3]) box(.3, .8, .8, 0x15161a, x, .4, z, g);
+  const g = new THREE.Group(), paint = [0xf7f3e8, 0xc0392b, 0x17a2a4, 0xe0a526][i % 4];
+  const glass = 0x35536e, dark = 0x1b1d22;
+  box(2, .5, 4, paint, 0, .75, 0, g);               // body
+  box(1.9, .18, 1.2, paint, 0, 1.08, 1.3, g);       // hood
+  box(1.9, .25, .8, paint, 0, 1.12, -1.55, g);      // trunk
+  box(1.7, .55, 1.8, glass, 0, 1.45, -.3, g);       // windows
+  box(1.8, .14, 1.6, paint, 0, 1.8, -.35, g);       // roof
+  for (const x of [-.87, .87]) box(.08, .55, .12, paint, x, 1.45, -.3, g); // pillars
+  for (const z of [-2.05, 2.05]) box(2.06, .24, .18, dark, 0, .6, z, g);   // bumpers
+  box(.8, .2, .06, dark, 0, .84, 2.02, g);          // grille
+  for (const x of [-1.1, 1.1]) box(.22, .16, .12, dark, x, 1.3, .65, g);   // mirrors
+  for (const x of [-.7, .7]) {
+    box(.4, .2, .08, 0, x, .86, 2.02, g).material = lampFront;
+    box(.4, .18, .08, 0, x, .86, -2.02, g).material = lampBack;
+  }
+  for (const x of [-1, 1]) for (const z of [-1.3, 1.3]) {
+    mesh(tyre, 0x0e0f12, x, .46, z, g); mesh(hub, 0xb9bec6, x, .46, z, g);
+  }
   scene.add(g); return g;
 }
 const swing = (g, a) => g.userData.limbs.forEach((l, i) => l.rotation.x = (i === 0 || i === 3 ? a : -a));
 
-let me = null, mine = null, offset = 0, yaw = 0, pitch = .35, vy = 0, speed = 0, sent = 0, lastDrag = 0;
+let me = null, mine = null, yaw = 0, pitch = .35, vy = 0, speed = 0, sent = 0, lastDrag = 0;
 const pos = new THREE.Vector3(), others = new Map(), cars = [], keys = {}, joy = { x: 0, y: 0 };
 let facing = 0;
 
@@ -75,7 +113,7 @@ function auth(create) {
   $('error').textContent = 'Connecting…';
   socket.emit('auth', { name, pass: $('pass').value, create }, r => {
     if (r.error) return $('error').textContent = r.error;
-    offset = r.time - Date.now(); pos.set(r.x, 0, r.z);
+    pos.set(r.x, 0, r.z);
     me = { id: r.id, name, car: null }; mine = makePerson(name);
     $('login').hidden = true; $('hud').hidden = false; document.activeElement.blur();
   });
@@ -190,7 +228,6 @@ $('quality').value = q; quality(q);
 $('quality').onchange = e => quality(e.target.value);
 
 const blocked = (x, z, r) => Math.abs(x) > 198 || Math.abs(z) > 198 || walls.some(w => Math.abs(x - w.x) < 11 + r && Math.abs(z - w.z) < 11 + r);
-const day = new THREE.Color(0x9fd0ee), night = new THREE.Color(0x0b1530);
 const angle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
 let last = performance.now();
 
@@ -238,10 +275,14 @@ renderer.setAnimationLoop(now => {
     g.position.x += (c.x - g.position.x) * smooth; g.position.z += (c.z - g.position.z) * smooth;
     g.rotation.y = angle(g.rotation.y, c.r, smooth);
   });
-  // 10-minute day shared through server time
-  const a = (Date.now() + offset) % 600000 / 600000 * Math.PI * 2, light = Math.max(0, Math.min(1, Math.sin(a) + .5));
-  sun.position.set(Math.cos(a) * 100, Math.sin(a) * 100, 40);
-  sun.intensity = 2 * light; sky.intensity = .35 + light;
-  scene.background.lerpColors(night, day, light); scene.fog.color.copy(scene.background);
+  moon.position.copy(camera.position).add(moonLight.position);
+  const eye = me ? pos : camera.position;
+  const near = cars.filter(Boolean).sort((a, b) => a.position.distanceToSquared(eye) - b.position.distanceToSquared(eye));
+  beams.forEach((l, i) => {
+    const c = near[i]; if (!c) return;
+    const fx = Math.sin(c.rotation.y), fz = Math.cos(c.rotation.y);
+    l.position.set(c.position.x + fx * 2.2, 1.1, c.position.z + fz * 2.2);
+    l.target.position.set(c.position.x + fx * 14, 0, c.position.z + fz * 14);
+  });
   renderer.render(scene, camera);
 });
